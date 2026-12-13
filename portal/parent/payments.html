@@ -491,42 +491,56 @@ function payFees(ids){
   });
 }
 
-function paySubscription(childId){
+/* A renewal from this page never once went through. Checkout was
+   opened with no order, which a live Razorpay account refuses, so
+   parents were turned away and Megha switched them on by hand. It now
+   does what the child's Subscription page does: the server creates
+   the order (price from the pricing table, taken at once), and the
+   webhook records the subscription. Nothing is written from here, so
+   a paid renewal cannot be recorded twice or lost on a closed tab. */
+async function paySubscription(childId){
   var code = selectedPlan[childId];
   var plan = plans.filter(function(p){ return p.plan_code===code; })[0];
   if(!plan){ toast('Choose a plan first'); return; }
 
+  var ord;
+  try {
+    var r = await fetch(SUPABASE_URL + '/functions/v1/create-order', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + session.access_token,
+        'apikey': SUPABASE_KEY
+      },
+      body: JSON.stringify({ plan_code: code, student_id: childId })
+    });
+    ord = await r.json();
+    if(!r.ok || !ord.order_id) throw new Error(ord.error || 'Could not start the payment');
+  } catch(e) {
+    alert('The payment could not be started: ' + e.message +
+          '\n\nNothing has been charged. Please try again, or message Megha.');
+    return;
+  }
+
   openRazorpay({
-    amount: plan.amount,
+    order: ord,
     label: 'App subscription',
     description: (plan.plan_name||code) + ' for ' + childName(childId),
     notes: { kind:'subscription', student_id: childId, plan: code,
              parent_id: session.user.id },
     onPaid: async function(res){
-      var old = subs[childId];
-      if(old && old.id){
-        await sb.from('subscriptions').update({ status:'expired' }).eq('id', old.id);
+      toast('Payment received — switching on access…');
+      /* The webhook writes the subscription within a few seconds. */
+      for (var i = 0; i < 10; i++) {
+        await new Promise(function(ok){ setTimeout(ok, 2000); });
+        var c = await sb.from('subscriptions').select('id')
+          .eq('razorpay_payment_id', res.razorpay_payment_id).limit(1);
+        if (c.data && c.data.length) { toast('Subscription renewed — thank you'); await load(); return; }
       }
-      var expires = new Date();
-      expires.setDate(expires.getDate() + (plan.duration_days || 30));
-      var w = await sb.from('subscriptions').insert({
-        student_id: childId,
-        plan: code,
-        amount: plan.amount,
-        status: 'active',
-        starts_at: new Date().toISOString(),
-        expires_at: expires.toISOString(),
-        payment_method: 'razorpay',
-        razorpay_payment_id: res.razorpay_payment_id || null,
-        razorpay_order_id:   res.razorpay_order_id   || null
-      }).select();
-      if(w.error) throw w.error;
-      if(!w.data || !w.data.length){
-        throw new Error('Payment went through but could not be recorded. Please send Megha the payment id: ' +
-                        (res.razorpay_payment_id||'—'));
-      }
-      toast('Subscription renewed — thank you');
       await load();
+      throw new Error('Your payment went through. Access can take a few minutes to show here — ' +
+                      'if it has not after ten minutes, send Megha this payment id: ' +
+                      (res.razorpay_payment_id||'—'));
     }
   });
 }
@@ -536,15 +550,19 @@ function openRazorpay(opt){
     alert('The payment window could not load. Check your connection and try again.');
     return;
   }
+  /* With a server order, the order decides the key, amount and
+     currency; the browser's own figures are only used without one. */
+  var o = opt.order || null;
   var rzp = new Razorpay({
-    key: RAZORPAY_KEY,
+    key: (o && o.key_id) || RAZORPAY_KEY,
+    order_id: o ? o.order_id : undefined,
     /* Charged in the family's own currency. Razorpay is already set
        up for these, and the smallest unit differs by currency — paise,
        fils, cents — so the conversion is not always times a hundred. */
-    amount: (typeof Money !== 'undefined')
+    amount: o ? o.amount : (typeof Money !== 'undefined')
               ? Money.smallestUnit(opt.amount, plansCountry)
               : Math.round(opt.amount * 100),
-    currency: (typeof Money !== 'undefined')
+    currency: o ? o.currency : (typeof Money !== 'undefined')
               ? Money.currencyCode(plansCountry) : 'INR',
     name: 'iMath Academy',
     description: opt.description,
@@ -565,6 +583,12 @@ function openRazorpay(opt){
       }
     },
     modal: { ondismiss: function(){ toast('Payment cancelled'); } }
+  });
+  /* A declined card or a failed UPI request used to leave the parent
+     with no explanation at all. */
+  rzp.on('payment.failed', function(r){
+    var why = (r && r.error && r.error.description) || 'The payment did not go through';
+    toast(why + ' — nothing was charged. Please try again.');
   });
   rzp.open();
 }

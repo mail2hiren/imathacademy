@@ -24,7 +24,8 @@ function buildDashboard(profile, stats, group, session_user_id) {
     name:    profile.full_name || 'Student',
     first:   (profile.full_name || 'Student').split(' ')[0],
     age:     getAgeFromDOB(profile.date_of_birth),
-    level:   profile.current_level ?? 0,
+    level:   dashLevel(profile),
+    subject: dashSubject(),
     xp:      profile.xp_points  || 0,
     streak:  profile.streak_days || 0
   };
@@ -84,7 +85,7 @@ async function paintChampionship() {
   if (typeof sb === 'undefined') return;
   try {
     var c = await sb.from('competitions').select('*')
-      .eq('program_code', 'abacus').neq('status', 'draft')
+      .eq('program_code', dashSubject()).neq('status', 'draft')
       .order('held_on', { ascending: false }).limit(1);
     var comp = (c.data || [])[0];
     if (!comp) return;
@@ -271,8 +272,8 @@ function actionTile(href, bg, emoji, name, sub, badge) {
 function actionsBlock(ctx) {
   var pending = ctx.stats.homeworkPending || 0;
   var tiles = [
-    actionTile('practice.html', 'linear-gradient(145deg,#1565C0,#1976D2)', '⚡',
-               'Practice now', 'Flash cards · Level ' + ctx.level, '+10 XP'),
+    actionTile(practiceHref(ctx), 'linear-gradient(145deg,#1565C0,#1976D2)', '⚡',
+               'Practice now', (ctx.subject === 'vedic' ? 'Vedic methods' : 'Flash cards') + ' · Level ' + ctx.level, '+10 XP'),
     actionTile('worksheets.html', 'linear-gradient(145deg,#E65100,#F57C00)', '📋',
                'Worksheets', pending > 0 ? pending + ' pending' : 'All done!', pending > 0 ? '!' : ''),
     actionTile('lessons.html', 'linear-gradient(145deg,#2E7D32,#388E3C)', '▶️',
@@ -292,8 +293,8 @@ function simpleActionsBlock(ctx) {
   var pending = ctx.stats.homeworkPending || 0;
   return '<div class="section-title">What do you want to do?</div>' +
     '<div class="actions-grid" style="margin-bottom:14px;">' +
-      actionTile('practice.html', 'linear-gradient(145deg,#1976D2,#42A5F5)', '⚡',
-                 'Play maths!', 'Flash cards', '+10 ⚡') +
+      actionTile(practiceHref(ctx), 'linear-gradient(145deg,#1976D2,#42A5F5)', '⚡',
+                 'Play maths!', ctx.subject === 'vedic' ? 'Vedic methods' : 'Flash cards', '+10 ⚡') +
       actionTile('worksheets.html', 'linear-gradient(145deg,#E65100,#FF8A50)', '📋',
                  'My worksheet', pending > 0 ? pending + ' waiting!' : 'All done! 🎉', pending > 0 ? '!' : '') +
       actionTile('lessons.html', 'linear-gradient(145deg,#2E7D32,#66BB6A)', '▶️',
@@ -339,14 +340,18 @@ function badgeBlock(ctx) {
    what they had done.
    ─────────────────────────────────────────────────────────── */
 function levelBlock(ctx) {
-  var row   = (typeof LEVELS !== 'undefined') ? LEVELS['L' + ctx.level] : null;
+  /* The level names and focus below are the Abacus curriculum's. A
+     Vedic child was shown "Level 2 — Rising Star" and an Abacus focus. */
+  var vedic = ctx.subject === 'vedic';
+  var row   = (!vedic && typeof LEVELS !== 'undefined') ? LEVELS['L' + ctx.level] : null;
   var focus = row && row.core_focus ? row.core_focus : '';
 
   var done  = ctx.stats.worksheetsCompleted || 0;
   var total = ctx.stats.worksheetsTotal || 0;
   var pct   = total > 0 ? Math.round(done / total * 100) : 0;
 
-  return '<div class="section-title">Level ' + ctx.level + ' — ' + levelName(ctx.level) + '</div>' +
+  return '<div class="section-title">' + (vedic ? 'Vedic Maths — Level ' + ctx.level
+                                          : 'Level ' + ctx.level + ' — ' + levelName(ctx.level)) + '</div>' +
     '<div class="progress-card">' +
       (focus ? '<div style="font-size:.8rem;color:var(--text2);line-height:1.6;margin-bottom:10px;">' +
                focus + '</div>' : '') +
@@ -656,4 +661,28 @@ async function fillJourneyMap(studentId, level, group) {
       track.scrollLeft = Math.max(0, hereEl.offsetLeft - track.clientWidth / 2 + hereEl.offsetWidth / 2);
     }
   }
+}
+
+
+/* ── Which subject is this dashboard showing? ──────────────────
+   Everything on it was written for Abacus: the Practice tile went to
+   Abacus practice, the level came from the Abacus level on the
+   profile, and the championship looked only for Abacus. A child
+   enrolled only in Vedic saw an Abacus dashboard. */
+function dashSubject() {
+  return (typeof Programs !== 'undefined' && Programs.loaded && Programs.loaded())
+    ? Programs.current() : 'abacus';
+}
+
+function dashLevel(profile) {
+  var subj = dashSubject();
+  if (subj !== 'abacus' && typeof Programs !== 'undefined') {
+    var lv = Programs.levelIn(subj);
+    if (lv !== null && lv !== undefined) return lv;
+  }
+  return profile.current_level ?? 0;
+}
+
+function practiceHref(ctx) {
+  return ctx.subject === 'vedic' ? 'vedic-practice.html' : 'practice.html';
 }

@@ -74,14 +74,29 @@ var Programs = (function () {
     return mine;
   }
 
-  /** The one they are working in. Remembered between visits. */
+  function enrolledIn(code) {
+    return (mine || []).some(function (p) { return p.code === code; });
+  }
+
+  /** The one they are working in. Remembered between visits — but
+      only ever one they are actually enrolled in.
+
+      This used to answer before the enrolment had loaded (the sidebar
+      asks first, on every page) and then keep that answer for the
+      rest of the page. With nothing saved on the device the answer
+      was Abacus, so a Vedic-only child saw Abacus everywhere. A saved
+      choice was trusted the same way: left by a sibling on a shared
+      tablet, or from before the school changed their subject, it put
+      a child in a subject they do not learn. */
   function current() {
-    if (active) return active;
-    try {
-      var saved = localStorage.getItem('imath_program');
-      if (saved && CONFIG[saved]) { active = saved; return active; }
-    } catch (e) {}
-    active = (mine && mine[0]) ? mine[0].code : 'abacus';
+    var saved = null;
+    try { saved = localStorage.getItem('imath_program'); } catch (e) {}
+
+    /* Not known yet: a provisional answer, not remembered. */
+    if (!mine) return (saved && CONFIG[saved]) ? saved : 'abacus';
+
+    if (active && enrolledIn(active)) return active;
+    active = (saved && enrolledIn(saved)) ? saved : mine[0].code;
     return active;
   }
 
@@ -187,6 +202,7 @@ var Programs = (function () {
     CONFIG: CONFIG, config: config, load: load,
     current: current, setCurrent: setCurrent, levelIn: levelIn,
     doingBoth: doingBoth, cardsHtml: cardsHtml, chipHtml: chipHtml,
+    loaded: function () { return !!mine; },
     enter: enter, toggle: toggle, applyTheme: applyTheme,
     all: function () { return mine || []; }
   };

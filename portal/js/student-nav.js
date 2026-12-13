@@ -70,26 +70,45 @@ var NAV_PROGRAMS = null;
 async function navPrograms() {
   if (NAV_PROGRAMS) return NAV_PROGRAMS;
   try {
-    var cached = sessionStorage.getItem('imath_programs');
-    if (cached) { NAV_PROGRAMS = JSON.parse(cached); return NAV_PROGRAMS; }
-  } catch (e) {}
-  try {
     var s = await sb.auth.getSession();
     if (!s.data.session) return null;
+    var uid = s.data.session.user.id;
+
+    /* The subject picker must know the enrolment too, or it guesses
+       Abacus — and the Practice link, phone bar and chip follow it. */
+    if (typeof Programs !== 'undefined' && Programs.load) {
+      try { await Programs.load(uid); } catch (e) {}
+    }
+
+    /* Remembered per child: on a family tablet one sibling's subjects
+       were being shown to the next child who signed in. */
+    var key = 'imath_programs:' + uid;
+    try {
+      var cached = sessionStorage.getItem(key);
+      if (cached) { NAV_PROGRAMS = JSON.parse(cached); return NAV_PROGRAMS; }
+    } catch (e) {}
+
     var r = await sb.from('student_programs')
-      .select('program_code, is_active').eq('student_id', s.data.session.user.id);
+      .select('program_code, is_active').eq('student_id', uid);
     if (r.error) throw r.error;
     var live = (r.data || []).filter(function (p) { return p.is_active !== false; })
                              .map(function (p) { return p.program_code; });
     /* A child with no programme recorded is an Abacus child: that is
        how every account began. Better than hiding the practice. */
     NAV_PROGRAMS = live.length ? live : ['abacus'];
-    try { sessionStorage.setItem('imath_programs', JSON.stringify(NAV_PROGRAMS)); } catch (e) {}
+    try { sessionStorage.setItem(key, JSON.stringify(NAV_PROGRAMS)); } catch (e) {}
     return NAV_PROGRAMS;
   } catch (e) {
     console.warn('Could not read the programmes for the sidebar:', e);
     return null;
   }
+}
+
+/* The subject in hand, and never one this child does not learn. */
+function navNow(programs) {
+  var now = (typeof Programs !== 'undefined' && Programs.current) ? Programs.current() : 'abacus';
+  if (programs && programs.length && programs.indexOf(now) < 0) now = programs[0];
+  return now;
 }
 
 function renderStudentNav(programs) {
@@ -101,7 +120,7 @@ function renderStudentNav(programs) {
   /* Until the enrolment is known, everything is shown. A child seeing
      one item too many for a moment is better than a child missing the
      page they were going to. */
-  var now = (typeof Programs !== 'undefined' && Programs.current) ? Programs.current() : 'abacus';
+  var now = navNow(programs);
 
   nav.innerHTML = STUDENT_NAV.filter(function (item) {
     if (!item.program || !programs) return true;
@@ -172,7 +191,7 @@ function renderBottomNav() {
     host = inner;
   }
 
-  var now = (typeof Programs !== 'undefined' && Programs.current) ? Programs.current() : 'abacus';
+  var now = navNow(NAV_PROGRAMS);
   var here = currentNavPage();
 
   host.innerHTML = BOTTOM_NAV.map(function (item) {

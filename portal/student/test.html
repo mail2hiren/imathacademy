@@ -364,7 +364,16 @@ function sayIt() {
   readySpeech();
   var q = sitting.paper.questions[at];
   given['heard' + at] = true;
-  if (typeof Speech !== 'undefined' && Speech.sayTwice) Speech.sayTwice(q.question);
+  var noVoice = function () {
+    var b = document.querySelector('.speak');
+    if (b && !document.getElementById('voiceHelp')) {
+      b.insertAdjacentHTML('afterend', '<div id="voiceHelp" class="note" style="color:#B3261E;font-weight:800;">' +
+        'This device is not reading the sum aloud. Check the volume (and the silent switch on an iPhone), ' +
+        'then tap Hear it again. If it still says nothing, ask your teacher to read it to you.</div>');
+    }
+  };
+  if (typeof Speech === 'undefined' || !Speech.sayTwice) { noVoice(); return; }
+  Speech.sayTwice(q.question, { onFail: noVoice });
 }
 
 /* Flashed: shown briefly, then gone, as she intends it. */

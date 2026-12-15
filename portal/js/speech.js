@@ -24,6 +24,14 @@ var Speech = (function () {
   var chosen = null;
   var ready  = false;
 
+  /* Voices that failed on this device. The smooth voices are online
+     ones, and on some devices or connections they say nothing at all
+     — no sound, sometimes no error. A child sitting a Listen section
+     then heard silence and could not answer. A voice that fails is
+     struck off for the rest of the visit, and the next one is used. */
+  var broken = {};
+  function usable(v) { return v && !broken[v.name]; }
+
   /* Guessing from the language tag was wrong. Preferring en-IN put
      Rishi first on every iPhone — he is the iOS Indian English voice
      and he is male. Gender is not in the API, and most Android voice
@@ -103,9 +111,11 @@ var Speech = (function () {
     if (!all.length) return null;
     var best = null, bestScore = -999;
     all.forEach(function (v) {
+      if (!usable(v)) return;
       var s = score(v);
       if (s > bestScore) { bestScore = s; best = v; }
     });
+    if (!best) return null;
     chosen = best;
     ready = true;
     // Printed so a wrong choice can be reported rather than guessed at
@@ -149,10 +159,10 @@ var Speech = (function () {
   function current() {
     try {
       var saved = localStorage.getItem('imath_voice');
-      if (saved && (!chosen || chosen.name !== saved)) setVoiceByName(saved);
+      if (saved && !broken[saved] && (!chosen || chosen.name !== saved)) setVoiceByName(saved);
     } catch (e) {}
-    if (!chosen) choose();
-    return chosen;
+    if (!chosen || !usable(chosen)) choose();
+    return usable(chosen) ? chosen : null;
   }
 
   function dress(u, opts) {
@@ -321,12 +331,18 @@ var Speech = (function () {
    * naturally says something a second time.
    */
   function sayTwice(text, opts) {
-    if (!window.speechSynthesis) return;
+    if (!window.speechSynthesis) { if (opts && opts.onFail) opts.onFail(); return; }
     var o = opts || {};
     var times = o.times || 2;
     var gap   = o.gap != null ? o.gap : 900;
     var token = o.token;
-    var i = 0;
+    var i = 0, retries = 0;
+    var synth = window.speechSynthesis;
+
+    /* An engine left paused (a tab sent to the background, an earlier
+       utterance that never finished) queues everything after it and
+       says nothing until the page is reloaded. Cleared first. */
+    try { synth.cancel(); synth.resume(); } catch (e) {}
 
     function next() {
       if (token !== undefined && o.stillWanted && !o.stillWanted(token)) return;
@@ -336,10 +352,38 @@ var Speech = (function () {
         rate:  (o.rate || 0.75) - (i * 0.05),   // a touch slower each time
         pitch: o.pitch
       });
-      i++;
-      u.onend   = function () { setTimeout(next, gap); };
-      u.onerror = function () { setTimeout(next, gap); };
-      window.speechSynthesis.speak(u);
+      var started = false, settled = false;
+      var voiceUsed = u.voice || null;
+
+      /* No sound within a few seconds means this voice is not working
+         here. Strike it off and say the same line again with the next
+         best — in the end with no voice set at all, which is whatever
+         the device itself uses. */
+      function retry() {
+        if (settled) return; settled = true;
+        try { synth.cancel(); } catch (e) {}
+        if (voiceUsed) broken[voiceUsed.name] = true;
+        chosen = null;
+        if (retries++ < 3) { setTimeout(next, 150); }
+        else if (o.onFail) { o.onFail(); }
+      }
+      var watchdog = setTimeout(function () { if (!started) retry(); }, 3500);
+
+      u.onstart = function () { started = true; };
+      u.onend   = function () {
+        clearTimeout(watchdog);
+        if (settled) return;
+        if (!started) { retry(); return; }   // ended without a sound
+        settled = true; i++; setTimeout(next, gap);
+      };
+      u.onerror = function (e) {
+        clearTimeout(watchdog);
+        /* cancelled by us or by moving on: not the voice's fault */
+        if (e && (e.error === 'interrupted' || e.error === 'canceled')) { settled = true; return; }
+        retry();
+      };
+      try { synth.resume(); } catch (e) {}
+      synth.speak(u);
     }
     next();
   }

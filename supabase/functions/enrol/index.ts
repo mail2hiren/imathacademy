@@ -110,15 +110,43 @@ Deno.serve(async (req) => {
     return data;
   }
 
-  async function newLogin(email: string, meta: Record<string, unknown>) {
-    const { data, error } = await admin.auth.admin.createUser({
-      email, password: f.password, email_confirm: true, user_metadata: meta,
-    });
-    if (error) {
-      if (/already|registered|exists/i.test(error.message)) return { exists: true as const };
-      throw error;
+  /* A login with no profile that has never been signed in to is a
+     leftover of the old browser sign-up, which made the login and
+     then failed on the profile. Families who tried it were blocked
+     from ever signing up again. Such a login holds nothing — no
+     profile, no sign-in, nothing linked to it — so it is cleared
+     and made again properly. Anything that has been used is left
+     alone. */
+  async function clearLeftover(email: string): Promise<boolean> {
+    for (let page = 1; page <= 20; page++) {
+      const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+      if (error || !data?.users?.length) return false;
+      const u = data.users.find((x) => (x.email || "").toLowerCase() === email);
+      if (u) {
+        if (u.last_sign_in_at) return false;
+        const { data: prof } = await admin.from("users").select("id").eq("id", u.id).maybeSingle();
+        if (prof) return false;
+        const { error: delErr } = await admin.auth.admin.deleteUser(u.id);
+        if (delErr) { console.error("enrol: could not clear leftover login", delErr); return false; }
+        console.log("enrol: cleared a leftover login from the old sign-up page");
+        return true;
+      }
+      if (data.users.length < 200) return false;
     }
-    return { id: data.user!.id };
+    return false;
+  }
+
+  async function newLogin(email: string, meta: Record<string, unknown>) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data, error } = await admin.auth.admin.createUser({
+        email, password: f.password, email_confirm: true, user_metadata: meta,
+      });
+      if (!error) return { id: data.user!.id };
+      if (!/already|registered|exists/i.test(error.message)) throw error;
+      if (attempt === 0 && await clearLeftover(email)) continue;
+      return { exists: true as const };
+    }
+    return { exists: true as const };
   }
 
   // ── the price, from the table ───────────────────────────────

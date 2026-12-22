@@ -529,18 +529,45 @@ async function paySubscription(childId){
     notes: { kind:'subscription', student_id: childId, plan: code,
              parent_id: session.user.id },
     onPaid: async function(res){
-      toast('Payment received — switching on access…');
-      /* The webhook writes the subscription within a few seconds. */
-      for (var i = 0; i < 10; i++) {
-        await new Promise(function(ok){ setTimeout(ok, 2000); });
-        var c = await sb.from('subscriptions').select('id')
-          .eq('razorpay_payment_id', res.razorpay_payment_id).limit(1);
-        if (c.data && c.data.length) { toast('Subscription renewed — thank you'); await load(); return; }
+      /* Recorded here, straight away. The payment webhook has never
+         written a subscription (every paid row so far was saved by the
+         paying page), so waiting for it left a parent charged with
+         nothing recorded. If the webhook ever does write one, the same
+         payment id is not written twice. */
+      var pid = res.razorpay_payment_id || null;
+      if (pid) {
+        var dup = await sb.from('subscriptions').select('id').eq('razorpay_payment_id', pid).limit(1);
+        if (dup.data && dup.data.length) { toast('Subscription renewed — thank you'); await load(); return; }
       }
+      var old = subs[childId];
+      if(old && old.id && old.status === 'active'){
+        await sb.from('subscriptions').update({ status:'expired' }).eq('id', old.id);
+      }
+      var days = (ord.plan && ord.plan.days) || plan.duration_days || 30;
+      var expires = new Date();
+      expires.setDate(expires.getDate() + days);
+      var row = {
+        student_id: childId,
+        plan: code,
+        amount: (ord.plan && ord.plan.amount) || plan.amount,
+        status: 'active',
+        starts_at: new Date().toISOString(),
+        expires_at: expires.toISOString(),
+        payment_method: 'razorpay',
+        razorpay_payment_id: pid,
+        razorpay_order_id:   res.razorpay_order_id || ord.order_id || null,
+        created_by: session.user.id
+      };
+      var w = await sb.from('subscriptions').insert(Object.assign({ currency: ord.currency }, row)).select();
+      if (w.error && /column .* does not exist|Could not find/i.test(w.error.message || '')) {
+        w = await sb.from('subscriptions').insert(row).select();
+      }
+      if(w.error || !w.data || !w.data.length){
+        throw new Error('Your payment went through, but access could not be switched on automatically. ' +
+                        'Please send Megha this payment id and she will do it at once: ' + (pid||'—'));
+      }
+      toast('Subscription renewed — thank you');
       await load();
-      throw new Error('Your payment went through. Access can take a few minutes to show here — ' +
-                      'if it has not after ten minutes, send Megha this payment id: ' +
-                      (res.razorpay_payment_id||'—'));
     }
   });
 }

@@ -223,6 +223,12 @@
           <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">Your child signs in with this. It must be different from your own email.</div>
           <div class="field-err" id="err-childEmail">A valid email, different from yours</div>
         </div>
+        <div class="form-group">
+          <label>Child's password *</label>
+          <input type="password" id="childPassword" placeholder="Min 6 characters" autocomplete="new-password">
+          <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">Something your child can remember. It opens only their own learning screens.</div>
+          <div class="field-err" id="err-childPassword">Min 6 characters</div>
+        </div>
       </div>
 
       <div class="card">
@@ -240,9 +246,9 @@
           </div>
         </div>
         <div class="form-group">
-          <label>Choose a password *</label>
+          <label>Your password *</label>
           <input type="password" id="studentPassword" placeholder="Min 8 characters" autocomplete="new-password">
-          <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">Used for both logins: yours (to see progress and pay fees) and your child's. Adding a second child? Use your existing password.</div>
+          <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">For your own parent login, to see progress and pay fees. Keep it to yourself. Adding a second child? Use your existing password.</div>
           <div class="field-err" id="err-studentPassword">Min 8 characters</div>
         </div>
         <div class="form-group">
@@ -386,6 +392,7 @@ function validateStep1() {
   ok = val('parentName',    function(v) { return v.length > 0; }) && ok;
   ok = val('parentEmail',   function(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }) && ok;
   ok = val('studentPassword', function(v) { return v.length >= 8; }) && ok;
+  ok = val('childPassword',   function(v) { return v.length >= 6; }) && ok;
   ok = val('parentPhone',   function(v) { return v.length >= 7; }) && ok;
   return ok;
 }
@@ -516,6 +523,7 @@ async function goToPayment() {
 
   var childEmail = v('childEmail');
   var password   = document.getElementById('studentPassword').value;
+  var childPassword = document.getElementById('childPassword').value;
   var parentName = v('parentName');
   var parentEmail= v('parentEmail');
   var phone      = v('parentPhone');
@@ -535,7 +543,7 @@ async function goToPayment() {
         program: v('childProgram'),
         parent_name: parentName, parent_email: parentEmail,
         parent_phone: phone, city: v('parentCity'),
-        password: password,
+        password: password, child_password: childPassword,
         country: selectedCountry.code, plan_code: selectedPlan.plan_code
       })
     });
@@ -548,7 +556,7 @@ async function goToPayment() {
 
   /* Signed in as the child, so the payment can be recorded and the
      account switched on the moment Razorpay confirms it. */
-  var signIn = await sb.auth.signInWithPassword({ email: childEmail, password: password });
+  var signIn = await sb.auth.signInWithPassword({ email: childEmail, password: childPassword });
   if (signIn.error) {
     alert('Your account was created but could not be opened just now. Nothing has been charged. ' +
           'Please try again, or sign in from the login page with ' + childEmail + '.');
@@ -611,7 +619,7 @@ function showSuccess(childName, childEmail, parentEmail) {
   document.getElementById('successMsg').textContent =
     childName + '\'s account is ready! ' + childName.split(' ')[0] + ' signs in with ' + (childEmail || 'their email') +
     ', and you can sign in as a parent with ' + (parentEmail || 'your email') +
-    ' to see progress and pay fees — both with the password you chose. Welcome to iMathAcademy! 🎉';
+    ' to see progress and pay fees. Each of you uses the password you chose for that login. Welcome to iMathAcademy! 🎉';
   document.getElementById('successScreen').style.display  = 'block';
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }

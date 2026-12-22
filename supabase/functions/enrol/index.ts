@@ -19,7 +19,8 @@
 
    A family that tries again after a failed payment is recognised
    and carried on, not refused: same child email, same parent, same
-   password, and the child not yet paid for.
+   passwords, and the child not yet paid for. The child has their
+   own password, so the parent's stays the parent's.
    ============================================================ */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -68,6 +69,9 @@ Deno.serve(async (req) => {
     program: clean(b.program), parentName: clean(b.parent_name),
     parentEmail: clean(b.parent_email).toLowerCase(), phone: clean(b.parent_phone),
     city: clean(b.city), password: String(b.password ?? ""),
+    /* The child's own password, so the parent's stays private. Older
+       copies of the page sent only one; that one is used for both. */
+    childPassword: String(b.child_password ?? b.password ?? ""),
     country: clean(b.country).toUpperCase() || "IN", plan: clean(b.plan_code),
   };
 
@@ -81,7 +85,8 @@ Deno.serve(async (req) => {
   if (!f.parentName) missing.push("your name");
   if (!EMAIL.test(f.parentEmail)) missing.push("your email");
   if (f.phone.replace(/\D/g, "").length < 7) missing.push("your phone number");
-  if (f.password.length < 8) missing.push("a password of 8 characters or more");
+  if (f.password.length < 8) missing.push("your password, of 8 characters or more");
+  if (f.childPassword.length < 6) missing.push("your child's password, of 6 characters or more");
   if (!f.plan) missing.push("a plan");
   if (missing.length) return json({ error: "Please fill in: " + missing.join(", ") + "." }, 400);
   if (f.childEmail === f.parentEmail) {
@@ -95,12 +100,12 @@ Deno.serve(async (req) => {
 
   /* Does this password open this login? Used only where an account
      already exists, so nobody can take over someone else's. */
-  async function passwordOpens(email: string): Promise<boolean> {
+  async function passwordOpens(email: string, password: string): Promise<boolean> {
     if (!ANON_KEY) return false;
     const c = createClient(SUPABASE_URL, ANON_KEY, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    const { error } = await c.auth.signInWithPassword({ email, password: f.password });
+    const { error } = await c.auth.signInWithPassword({ email, password });
     return !error;
   }
 
@@ -136,10 +141,10 @@ Deno.serve(async (req) => {
     return false;
   }
 
-  async function newLogin(email: string, meta: Record<string, unknown>) {
+  async function newLogin(email: string, password: string, meta: Record<string, unknown>) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const { data, error } = await admin.auth.admin.createUser({
-        email, password: f.password, email_confirm: true, user_metadata: meta,
+        email, password, email_confirm: true, user_metadata: meta,
       });
       if (!error) return { id: data.user!.id };
       if (!/already|registered|exists/i.test(error.message)) throw error;
@@ -166,7 +171,7 @@ Deno.serve(async (req) => {
         return json({ error: "That email already belongs to a student or staff login. " +
                              "Please use a different email for yourself." }, 409);
       }
-      if (!(await passwordOpens(f.parentEmail))) {
+      if (!(await passwordOpens(f.parentEmail, f.password))) {
         return json({ error: "You already have a parent login with " + f.parentEmail +
                              ". Please use that same password to add another child, " +
                              "or use \"Forgot password\" on the sign-in page." }, 409);
@@ -175,7 +180,7 @@ Deno.serve(async (req) => {
       await admin.from("users").update({ phone: f.phone, country_code: f.country })
         .eq("id", parentId);
     } else {
-      const made = await newLogin(f.parentEmail, { full_name: f.parentName, role: "parent" });
+      const made = await newLogin(f.parentEmail, f.password, { full_name: f.parentName, role: "parent" });
       if ("exists" in made) {
         // a login with no profile: a half-finished earlier attempt
         return json({ error: "An earlier sign-up with " + f.parentEmail + " did not finish. " +
@@ -198,13 +203,13 @@ Deno.serve(async (req) => {
          carried on; anything else is somebody else's login. */
       const { data: link } = await admin.from("parent_student").select("student_id")
         .eq("parent_id", parentId).eq("student_id", knownChild.id).maybeSingle();
-      if (knownChild.role !== "student" || !link || !(await passwordOpens(f.childEmail))) {
+      if (knownChild.role !== "student" || !link || !(await passwordOpens(f.childEmail, f.childPassword))) {
         return json({ error: "The email " + f.childEmail + " is already used by another login. " +
                              "Please give your child a different email." }, 409);
       }
       childId = knownChild.id;
     } else {
-      const made = await newLogin(f.childEmail, { full_name: childName, role: "student" });
+      const made = await newLogin(f.childEmail, f.childPassword, { full_name: childName, role: "student" });
       if ("exists" in made) {
         return json({ error: "The email " + f.childEmail + " is already used by another login. " +
                              "Please give your child a different email." }, 409);

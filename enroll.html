@@ -586,6 +586,8 @@ async function goToPayment() {
       if (w.error && /column .* does not exist|Could not find/i.test(w.error.message || '')) {
         w = await sb.from('subscriptions').insert(row).select();
       }
+      /* 23505: the webhook recorded this payment a moment earlier. */
+      if (w.error && w.error.code === '23505') w = { data: [{}] };
       var on = await sb.from('users').update({ is_active: true }).eq('id', ord.student_id).select();
       if (w.error || !w.data || !w.data.length || on.error) {
         alert('Your payment went through. Access could not be switched on automatically — ' +

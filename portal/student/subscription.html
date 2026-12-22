@@ -460,6 +460,8 @@ async function handlePaymentSuccess(plan, paymentId, orderId) {
       res = await sb.from('subscriptions').insert(row).select();
     }
 
+    /* 23505: the webhook recorded this payment a moment earlier. */
+    if (res.error && res.error.code === '23505') res = { data: [{}] };
     if (res.error) throw res.error;
     if (!res.data || !res.data.length) throw new Error('The subscription was not saved');
 

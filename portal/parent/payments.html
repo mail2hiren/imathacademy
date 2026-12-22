@@ -562,6 +562,8 @@ async function paySubscription(childId){
       if (w.error && /column .* does not exist|Could not find/i.test(w.error.message || '')) {
         w = await sb.from('subscriptions').insert(row).select();
       }
+      /* 23505: the webhook recorded this payment a moment earlier. */
+      if (w.error && w.error.code === '23505') w = { data: [{}] };
       if(w.error || !w.data || !w.data.length){
         throw new Error('Your payment went through, but access could not be switched on automatically. ' +
                         'Please send Megha this payment id and she will do it at once: ' + (pid||'—'));

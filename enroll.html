@@ -211,11 +211,17 @@
             <label>Program *</label>
             <select id="childProgram">
               <option value="">Select program</option>
-              <option value="503089d2-3d04-4071-8200-b411d0429ae6">Abacus (Age 4-12)</option>
-              <option value="237e82b5-212c-49be-98fb-8561f33624e0">Vedic Maths (Age 9-15)</option>
+              <option value="abacus">Abacus (Age 4-12)</option>
+              <option value="vedic">Vedic Maths (Age 9-15)</option>
             </select>
             <div class="field-err" id="err-childProgram">Required</div>
           </div>
+        </div>
+        <div class="form-group">
+          <label>Child's email (for their login) *</label>
+          <input type="email" id="childEmail" placeholder="child@email.com" autocomplete="off">
+          <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">Your child signs in with this. It must be different from your own email.</div>
+          <div class="field-err" id="err-childEmail">A valid email, different from yours</div>
         </div>
       </div>
 
@@ -228,14 +234,15 @@
             <div class="field-err" id="err-parentName">Required</div>
           </div>
           <div class="form-group">
-            <label>Email address *</label>
+            <label>Your email address *</label>
             <input type="email" id="parentEmail" placeholder="your@email.com">
             <div class="field-err" id="err-parentEmail">Valid email required</div>
           </div>
         </div>
         <div class="form-group">
-          <label>Password for student login *</label>
-          <input type="password" id="studentPassword" placeholder="Min 8 characters">
+          <label>Choose a password *</label>
+          <input type="password" id="studentPassword" placeholder="Min 8 characters" autocomplete="new-password">
+          <div class="field-hint" style="font-size:.74rem;color:#777;margin-top:4px;">Used for both logins: yours (to see progress and pay fees) and your child's. Adding a second child? Use your existing password.</div>
           <div class="field-err" id="err-studentPassword">Min 8 characters</div>
         </div>
         <div class="form-group">
@@ -374,6 +381,8 @@ function validateStep1() {
   ok = val('childLast',     function(v) { return v.length > 0; }) && ok;
   ok = val('childDob',      function(v) { return v.length > 0; }) && ok;
   ok = val('childProgram',  function(v) { return v.length > 0; }) && ok;
+  var pEmail = document.getElementById('parentEmail').value.trim().toLowerCase();
+  ok = val('childEmail',    function(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.toLowerCase() !== pEmail; }) && ok;
   ok = val('parentName',    function(v) { return v.length > 0; }) && ok;
   ok = val('parentEmail',   function(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }) && ok;
   ok = val('studentPassword', function(v) { return v.length >= 8; }) && ok;
@@ -502,179 +511,105 @@ async function goToPayment() {
   var btn = document.querySelector('#sectionPlan .btn-primary');
   btn.disabled = true;
   btn.textContent = 'Creating account...';
+  function reset() { btn.disabled = false; btn.textContent = 'Continue → Pay Securely'; }
+  function v(id) { return document.getElementById(id).value.trim(); }
 
+  var childEmail = v('childEmail');
+  var password   = document.getElementById('studentPassword').value;
+  var parentName = v('parentName');
+  var parentEmail= v('parentEmail');
+  var phone      = v('parentPhone');
+
+  /* Everything is created on the server: both logins, the child's
+     subject and country, the link to the parent, and the order. The
+     browser version saved the programme in a form the database
+     refuses, so no family ever got through it. */
+  var ord;
   try {
-    // 1. Create student account in Supabase Auth
-    var childName  = document.getElementById('childFirst').value.trim() + ' ' + document.getElementById('childLast').value.trim();
-    var email      = document.getElementById('parentEmail').value.trim();
-    var password   = document.getElementById('studentPassword').value;
-    var phone      = document.getElementById('parentPhone').value.trim();
-    var dob        = document.getElementById('childDob').value;
-    var program    = document.getElementById('childProgram').value;
-    var city       = document.getElementById('parentCity').value.trim();
-    var parentName = document.getElementById('parentName').value.trim();
-
-    /* Signing up when a login already exists is refused, which is how
-       a half-finished attempt traps somebody forever: they cannot
-       sign up and they cannot sign in. Recognised and explained
-       rather than shown as a raw error. */
-    var { data: authData, error: authErr } = await sb.auth.signUp({
-      email:    email,
-      password: password,
-      options:  {
-        data: {
-          full_name:    childName,
-          role:         'student',
-          program:      program,
-          date_of_birth: dob,
-          city:         city,
-        }
-      }
+    var r = await fetch(SURL + '/functions/v1/enrol', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'apikey': SKEY, 'Authorization': 'Bearer ' + SKEY },
+      body: JSON.stringify({
+        child_first: v('childFirst'), child_last: v('childLast'),
+        child_dob: v('childDob'), child_email: childEmail,
+        program: v('childProgram'),
+        parent_name: parentName, parent_email: parentEmail,
+        parent_phone: phone, city: v('parentCity'),
+        password: password,
+        country: selectedCountry.code, plan_code: selectedPlan.plan_code
+      })
     });
-    if (authErr) {
-      if (/already registered|already been registered|User already/i.test(authErr.message || '')) {
-        throw new Error(
-          'There is already an account for ' + email + '.\n\n' +
-          'If that is you, sign in instead. If you started signing up ' +
-          'earlier and it did not finish, please message us and we will ' +
-          'sort it out in a minute.');
-      }
-      throw authErr;
-    }
-
-    var studentId = authData.user.id;
-
-    /* The profile is what makes the login usable. If it fails, the
-       person has an account they cannot get into — the exact state
-       that trapped the last family. So this one is checked, and
-       .select() is here because a blocked write otherwise looks
-       like a success. */
-    // 2. Create user profile
-    var profRes = await sb.from('users').upsert({
-      id:           studentId,
-      full_name:    childName,
-      role:         'student',
-      email:        email,
-      date_of_birth: dob,
-      program:      program,
-      is_active:    false, // activate after payment
-    }).select();
-
-    if (profRes.error) throw new Error('Your account was made but the profile did not save. Please message us with this email and we will finish it: ' + email);
-    if (!profRes.data || !profRes.data.length) throw new Error('The profile did not save. Please message us with this email: ' + email);
-
-    // 3. Create parent record
-    /* Supabase's query builder is a thenable, not a real Promise —
-       .then works but .catch does not exist, so calling it threw
-       "sb.from(...).insert(...).catch is not a function" and stopped
-       the signup dead. Both of these were marked non-critical and
-       both were fatal.
-
-       try/catch around await does the same job and actually works. */
-    try {
-      var parentRes = await sb.from('users').insert({
-        full_name: parentName,
-        /* Was email + '.parent', which is not a real address — the
-           parent could never sign in and anything sent to it bounced.
-           Left empty until they give us their own. */
-        email:     null,
-        role:      'parent',
-        is_active: true,
-      }).select();
-
-      if (parentRes.data && parentRes.data[0]) {
-        /* The table is parent_student, singular. This insert has been
-           failing silently since enrolment was written, which is why
-           parents end up with no link to their child — and why they
-           then cannot pay for them. */
-        await sb.from('parent_student').insert({
-          parent_id:  parentRes.data[0].id,
-          student_id: studentId,
-        });
-      }
-    } catch (e) {
-      console.warn('Parent record not created:', e.message);
-    }
-
-    // 4. Save enquiry/enrollment record
-    // Same again — this one also stopped the signup rather than
-    // failing quietly as intended.
-    try {
-      await sb.from('enquiries').insert({
-        student_id:   studentId,
-        child_name:   childName,
-        parent_name:  parentName,
-        email:        email,
-        phone:        phone,
-        city:         city,
-        program_id:   program,
-        country_code: selectedCountry.code,
-        plan_code:    selectedPlan.plan_code,
-        status:       'payment_pending',
-      });
-    } catch (e) {
-      console.warn('Enrolment record not saved:', e.message);
-    }
-
-    btn.textContent = 'Opening payment...';
-
-    // 5. Open Razorpay
-    var options = {
-      key:         RZP_KEY,
-      amount:      Math.round(selectedPlan.amount_inr * 100), // in paise
-      currency:    'INR',
-      name:        'iMathAcademy',
-      description: selectedPlan.plan_name + ' subscription for ' + childName,
-      image:       '/assets/logo.png',
-      notes: {
-        student_id:   studentId,
-        plan:         selectedPlan.plan_code,
-        student_name: childName,
-        country:      selectedCountry.code,
-      },
-      prefill: {
-        name:    parentName,
-        email:   email,
-        contact: phone,
-      },
-      theme: { color: '#1565C0' },
-      /* No callback_url. Setting one puts Razorpay into redirect mode:
-         it POSTs the result to that page, GitHub Pages only answers GET,
-         and the parent lands on a 405. It also skips the handler below,
-         so nothing gets recorded.
-
-         Without it, checkout stays in the page and calls handler()
-         directly, which is what switches access on. */
-      cancel_url:   'https://imathacademy.net/payment-failed.html',
-      handler: async function(response) {
-        // Activate student account
-        await sb.from('users').update({ is_active: true }).eq('id', studentId);
-        showSuccess(childName);
-      },
-      modal: {
-        ondismiss: function() {
-          btn.disabled = false;
-          btn.textContent = 'Continue → Pay Securely';
-        }
-      }
-    };
-
-    var rzp = new Razorpay(options);
-    rzp.open();
-
-  } catch(err) {
-    alert('Error: ' + err.message);
-    btn.disabled = false;
-    btn.textContent = 'Continue → Pay Securely';
+    ord = await r.json();
+    if (!r.ok || !ord.order_id) throw new Error(ord.error || 'Could not create the account');
+  } catch (err) {
+    alert(err.message + '\n\nNothing has been charged.');
+    reset(); return;
   }
+
+  /* Signed in as the child, so the payment can be recorded and the
+     account switched on the moment Razorpay confirms it. */
+  var signIn = await sb.auth.signInWithPassword({ email: childEmail, password: password });
+  if (signIn.error) {
+    alert('Your account was created but could not be opened just now. Nothing has been charged. ' +
+          'Please try again, or sign in from the login page with ' + childEmail + '.');
+    reset(); return;
+  }
+
+  btn.textContent = 'Opening payment...';
+  var childName = ord.child_name;
+
+  var rzp = new Razorpay({
+    key:         ord.key_id || RZP_KEY,
+    order_id:    ord.order_id,
+    amount:      ord.amount,
+    currency:    ord.currency,
+    name:        'iMathAcademy',
+    description: ord.plan.name + ' subscription for ' + childName,
+    image:       '/assets/logo.png',
+    notes:       { student_id: ord.student_id, plan: ord.plan.code, student_name: childName,
+                   country: selectedCountry.code },
+    prefill:     { name: parentName, email: parentEmail, contact: phone },
+    theme:       { color: '#1565C0' },
+    handler: async function(res) {
+      btn.textContent = 'Switching on your account...';
+      var pid = res.razorpay_payment_id || null;
+      var expires = new Date(); expires.setDate(expires.getDate() + (ord.plan.days || 30));
+      var row = {
+        student_id: ord.student_id, plan: ord.plan.code, amount: ord.plan.amount,
+        status: 'active', starts_at: new Date().toISOString(), expires_at: expires.toISOString(),
+        payment_method: 'razorpay', razorpay_payment_id: pid,
+        razorpay_order_id: res.razorpay_order_id || ord.order_id, created_by: ord.student_id
+      };
+      var dup = pid ? await sb.from('subscriptions').select('id').eq('razorpay_payment_id', pid).limit(1) : { data: [] };
+      var w = (dup.data && dup.data.length) ? { data: dup.data }
+            : await sb.from('subscriptions').insert(Object.assign({ currency: ord.currency }, row)).select();
+      if (w.error && /column .* does not exist|Could not find/i.test(w.error.message || '')) {
+        w = await sb.from('subscriptions').insert(row).select();
+      }
+      var on = await sb.from('users').update({ is_active: true }).eq('id', ord.student_id).select();
+      if (w.error || !w.data || !w.data.length || on.error) {
+        alert('Your payment went through. Access could not be switched on automatically — ' +
+              'please send us this payment id and we will do it at once: ' + (pid || '—'));
+      }
+      showSuccess(childName, childEmail, parentEmail);
+    },
+    modal: { ondismiss: reset }
+  });
+  rzp.on('payment.failed', function(r) {
+    alert(((r && r.error && r.error.description) || 'The payment did not go through') +
+          '. Nothing was charged — you can try again.');
+  });
+  rzp.open();
 }
 
 // ── SUCCESS ──────────────────────────────────────────────────
-function showSuccess(childName) {
+function showSuccess(childName, childEmail, parentEmail) {
   document.getElementById('enrollForm').style.display     = 'none';
   document.getElementById('enquiryFormWrap').style.display = 'none';
   document.getElementById('successMsg').textContent =
-    childName + '\'s account is ready! The subscription is active and they can login right now. Welcome to iMathAcademy! 🎉';
+    childName + '\'s account is ready! ' + childName.split(' ')[0] + ' signs in with ' + (childEmail || 'their email') +
+    ', and you can sign in as a parent with ' + (parentEmail || 'your email') +
+    ' to see progress and pay fees — both with the password you chose. Welcome to iMathAcademy! 🎉';
   document.getElementById('successScreen').style.display  = 'block';
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }

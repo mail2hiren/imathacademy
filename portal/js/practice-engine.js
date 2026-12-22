@@ -806,6 +806,15 @@ function bandFor(rules, pos) {
         rules.formulas = [];                 // direct movement only
         rules.signBias = o.concept === 'direct_add' ? 'add' : 'sub';
       }
+      /* A formula focus is a sheet of adding and taking away. The
+         formulas were narrowed but the level's mix still applied, and
+         Level 4's mix is mostly multiplication — so a Level 4
+         Combination sheet came out nearly all multiplication. */
+      if (only || o.concept === 'direct_add' || o.concept === 'direct_sub') {
+        rules.multiplication = false;
+        rules.division = false;
+        rules.beadsToNumbers = false;
+      }
     }
 
     var total = o.count || rules.sumsPerPage;
